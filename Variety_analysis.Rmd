@@ -78,7 +78,8 @@ d <- read.csv("~/Library/CloudStorage/OneDrive-Personal/R/Alternaria variety/dat
 d$variety <- trimws(d$variety)
 
 if (use_manuscript_names) {
-  fix <- c("Astroid" = "Asteroid", "Ekpo" = "Expo", "Valleso" = "Vallejo")
+  fix <- c("Astroid" = "Asteroid", "Ekpo" = "Expo", "Valleso" = "Vallejo",
+         "Iron man" = "Iron Man")
   d$variety <- ifelse(d$variety %in% names(fix), fix[d$variety], d$variety)
 }
 
@@ -145,7 +146,10 @@ aov_int <- anova(fit_int)
 fig1_dat <- bind_rows(lapply(names(leaf), function(y)
   leaf[[y]]$table %>% mutate(Year = y))) %>%
   left_join(maturity, by = "variety") %>%
-  mutate(upper = emmean + SE)
+    mutate(span   = ifelse(Year == "2021", 69, diff(range(leaf_days_2022))),
+         emmean = emmean / (span * 100),   # AUDPC -> rAUDPC (0-1, unitless)
+         SE     = SE / (span * 100),
+         upper  = emmean + SE)
 
 if (!include_castle_dome) fig1_dat <- filter(fig1_dat, variety != "Castle Dome")
 
@@ -169,8 +173,8 @@ fig1 <- ggplot(fig1_dat, aes(variety, emmean, fill = Year)) +
   facet_grid(~ maturity, scales = "free_x", space = "free_x") +
   scale_fill_manual(values = c("2021" = "#785EF0" , "2022" = "#FFB000", alpha = 0.7 )) +
   scale_y_continuous(limits = c(0, ymax1), expand = c(0, 0),
-                     breaks = seq(0, 600, 200)) +
-  labs(x = NULL, y = "Leaf AUDPC", fill = "Year") +
+                     breaks = seq(0, 0.3, 0.1)) +
+  labs(x = NULL, y = "Foliar rAUDPC", fill = "Year") +
   theme_classic(base_size = 10) +
   theme(
     # angle = 90 + hjust = 1 reads bottom-to-top and ends at the axis
@@ -210,33 +214,20 @@ if (use_manuscript_names) {
 }
 head22 <- head22 %>% left_join(maturity, by = "variety")
 
-# Cultivars with no usable head data on July 24:
-#   no head symptoms ever ............ Burgundy, Montebello
-#   symptoms only on the last rating . Vallejo, Diplomat, Imperial (July 29)
-#   no heads formed (very late) ...... Expo, Avenger, Iron man, Marathon
-head_excluded <- c("Burgundy", "Montebello", "Vallejo", "Diplomat", "Imperial")
+# Exclude only cultivars that never formed heads by 24 July.
+# Individual plots with no head rating that day are dropped by the !is.na() line.
+no_heads <- c("Marathon")
 head_dat <- head22 %>%
-  filter(!variety %in% head_excluded, maturity != "very late") %>%
+  filter(!variety %in% no_heads) %>%
   { if (drop_stunted_head) filter(., is.na(stunted) | stunted != "yes") else . } %>%
+  filter(!is.na(head_0724)) %>%
   mutate(severity = head_0724, variety = factor(variety))
 
 head_res <- analyse_one(head_dat, "severity")
 ```
 
-## 6.1 Senstivity checks (only if want to report)
 ```{r}
-# (a) keep the stunted plots
-head_all <- analyse_one(head22 %>% filter(!variety %in% head_excluded,
-                          maturity != "very late") %>%
-                          mutate(severity = head_0724, variety = factor(variety)),
-                        "severity")
-
-# (b) sqrt transform (severity is a bounded %, with many zeros)
-head_sqrt <- analyse_one(head_dat %>% mutate(severity = sqrt(severity)), "severity")
-```
-
-```{r}
-# Residual diagnostics for the primary model
+# Residual diagnostics for model
 png("output/head_model_diagnostics.png", 1600, 800, res = 200)
 op <- par(mfrow = c(1, 2))
 plot(fitted(head_res$fit), resid(head_res$fit), xlab = "Fitted", ylab = "Residual",
@@ -250,23 +241,23 @@ par(op); dev.off()
 ```{r}
 fig2_dat <- head_res$table %>%
   left_join(maturity, by = "variety") %>%
-  mutate(upper = emmean + SE) %>%
+  mutate(upper = emmean + SE,
+         lower = pmax(emmean - SE, 0)) %>%        # error bars stop at 0
   arrange(maturity, desc(emmean))
 fig2_dat <- fig2_dat %>%
   mutate(variety  = factor(variety, levels = fig2_dat$variety),
-         maturity = factor(maturity, levels = maturity_levels[1:4],
-                           labels = maturity_labels[1:4]))
+         maturity = droplevels(factor(maturity, levels = maturity_levels,
+                                      labels = maturity_labels)))
 
-ymax2 <- max(fig2_dat$upper) * 1.12
+ymax2 <- max(fig2_dat$upper) * 1.18
 
 fig2 <- ggplot(fig2_dat, aes(variety, emmean)) +
-  geom_col(fill = "#f56103", alpha = 0.7, width = 0.8) +
-  geom_errorbar(aes(ymin = emmean - SE, ymax = emmean + SE),
-                width = 0.25, linewidth = 0.35) +
-  geom_text(aes(y = upper + ymax2 * 0.012, label = letters),
-            vjust = 0, size = 3) +
+  geom_col(fill = "#E46B2C", alpha = 0.7, width = 0.8) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.25, linewidth = 0.35) +
+  geom_text(aes(y = upper + ymax2 * 0.015, label = letters),
+            angle = 90, hjust = 0, vjust = 0.5, size = 2.8) +
   facet_grid(~ maturity, scales = "free_x", space = "free_x") +
-  scale_y_continuous(limits = c(-5, ymax2), expand = c(0, 0),
+  scale_y_continuous(limits = c(0, ymax2), expand = c(0, 0),
                      breaks = seq(0, 60, 20)) +
   labs(x = NULL, y = "Final head severity (%)") +
   theme_classic(base_size = 10) +
@@ -274,33 +265,72 @@ fig2 <- ggplot(fig2_dat, aes(variety, emmean)) +
         strip.background = element_rect(colour = "black", linewidth = 0.4),
         strip.text       = element_text(size = 8),
         panel.spacing.x  = unit(0.12, "in"))
+fig2
+save_fig(fig2, "Figure2_head_severity_July24", 6.5, 3.8)
+```
 
-save_fig(fig2, "Figure2_head_severity_July24", 5.5, 3.8)
+# Correlation 
+```{r}
+# Foliar vs head: Pearson correlation of cultivar means, 2022 only
+fh <- head_res$table %>% select(variety, head = emmean) %>%
+  inner_join(leaf[["2022"]]$table %>% select(variety, foliar = emmean),
+             by = "variety")
+
+cor.test(fh$foliar, fh$head, method = "pearson")
 ```
 
 # 8. Table
+
 ```{r}
-tab_leaf <- bind_rows(lapply(names(leaf), function(y)
-  leaf[[y]]$table %>% mutate(Year = y))) %>%
-  transmute(Year, variety, n, mean = round(emmean, 1), SE = round(SE, 1),
-            letters, letters_full)
-write.csv(tab_leaf, "output/leaf_AUDPC_means_letters.csv", row.names = FALSE)
+span_tab <- c("2021" = 69, "2022" = diff(range(leaf_days_2022)))
 
-tab_head <- head_res$table %>% left_join(maturity, by = "variety") %>%
-  transmute(variety, maturity, n, mean = round(emmean, 1), SE = round(SE, 1),
-            letters, letters_full) %>% arrange(desc(mean))
-write.csv(tab_head, "output/head_severity_July24_means_letters.csv", row.names = FALSE)
+# Foliar: AUDPC, Tukey letters and rAUDPC (0-1) for each year
+leaf_cols <- bind_rows(lapply(names(leaf), function(y)
+  leaf[[y]]$table %>% transmute(variety, Year = y,
+                                AUDPC   = round(emmean, 1),
+                                letters = letters,
+                                rAUDPC  = round(emmean / (span_tab[y] * 100), 3)))) %>%
+  pivot_wider(names_from = Year, values_from = c(AUDPC, letters, rAUDPC))
 
-# One wide table
+# Head: observed mean severity on 24 July + Tukey letters
+head_cols <- head_res$table %>%
+  transmute(variety, head_letters = letters) %>%
+  left_join(head_dat %>% group_by(variety) %>%
+              summarise(head_severity = round(mean(severity), 1), .groups = "drop"),
+            by = "variety")
+
 table1 <- maturity %>%
-  left_join(tab_leaf %>% filter(Year == "2021") %>%
-              transmute(variety, leaf2021 = mean, l2021 = letters), by = "variety") %>%
-  left_join(tab_leaf %>% filter(Year == "2022") %>%
-              transmute(variety, leaf2022 = mean, l2022 = letters), by = "variety") %>%
-  left_join(tab_head %>% transmute(variety, head0724 = mean, h0724 = letters),
-            by = "variety") %>%
-  arrange(maturity, desc(leaf2022))
-write.csv(table1, "output/Table1_draft.csv", row.names = FALSE, na = "")
+  left_join(leaf_cols, by = "variety") %>%
+  left_join(head_cols, by = "variety") %>%
+  arrange(maturity, variety) %>%
+  select(Cultivar = variety, `Maturity group` = maturity,
+         `AUDPC 2021` = AUDPC_2021, `Letters 2021` = letters_2021,
+         `AUDPC 2022` = AUDPC_2022, `Letters 2022` = letters_2022,
+         `rAUDPC 2021` = rAUDPC_2021, `rAUDPC 2022` = rAUDPC_2022,
+         `Head severity (%)` = head_severity, `Head letters` = head_letters)
+
+table1
+write.csv(table1, "output/Table1_final.csv", row.names = FALSE, na = "")
 ```
 
+# 9. Summary 
+```{r}
+#sink("output/model_summary.txt")
+cat("LEAF AUDPC 2021  (audpcl ~ variety + (1|rep))\n"); print(leaf[["2021"]]$anova)
+cat("\nLEAF AUDPC 2022\n");                               print(leaf[["2022"]]$anova)
+cat("\nYEAR x CULTIVAR (rAUDPC %, Castle Dome excluded)\n"); print(aov_int)
+cat("\nMean rAUDPC (%) by year, averaged over cultivars:\n")
+print(emmeans(fit_int, ~ Year))
+span_days <- c("2021" = 69, "2022" = diff(range(leaf_days_2022)))
+cat("\nRange of cultivar mean rAUDPC (%) per year (Table 1 means / span):\n")
+for (y in names(leaf)) {
+  r <- range(leaf[[y]]$table$emmean) / span_days[y]
+  cat(y, ": ", round(r[1], 1), " to ", round(r[2], 1), "\n", sep = "")
+}
+cat("\nHEAD SEVERITY JULY 24 (severity ~ variety + (1|rep))\n")
+cat("plots analysed:", nrow(head_res$data), " cultivars:", nlevels(head_res$data$variety), "\n")
+cat("\nSENSITIVITY: letters (primary vs stunted-kept vs sqrt-transformed)\n")
+#sink()
+
+```
 
