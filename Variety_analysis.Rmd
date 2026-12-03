@@ -124,15 +124,31 @@ d <- d %>%
 d <- d %>% mutate(rep = factor(rep), Year = factor(Year))
 ```
 
+
 ## 4.2 Leaf AUDPC --> each year separatly 
 ```{r}
 leaf <- lapply(c("2021", "2022"), function(y)
   analyse_one(d %>% filter(Year == y), "audpcl"))
 names(leaf) <- c("2021", "2022")
-
 ```
 
-## 4.3 Year by cultivar interaction 
+## 4.3 Leaf rAUDPC
+```{r}
+# Foliar rAUDPC (0-1), each year separately -- same model as AUDPC.
+# Results should match AUDPC exactly (rAUDPC = AUDPC / constant within a year).
+leaf_r <- lapply(c("2021", "2022"), function(y)
+  analyse_one(d %>% filter(Year == y), "raudpcl"))
+names(leaf_r) <- c("2021", "2022")
+
+for (y in names(leaf_r)) {
+  cat("\nrAUDPC", y, "\n"); print(leaf_r[[y]]$anova)
+  cat("Letters identical to AUDPC:",
+      identical(leaf_r[[y]]$table$letters, leaf[[y]]$table$letters), "\n")
+}
+```
+
+
+## 4.4 Year by cultivar interaction 
 Uses relative AUDPC. The two years have different rating windows (69 vs 23) so raw AUDPC isnt comparable between years, but rAUDPC is
 ```{r}
 dd <- d %>% filter(variety != "Castle Dome", !is.na(raudpcl100)) %>%
@@ -315,22 +331,40 @@ write.csv(table1, "output/Table1_final.csv", row.names = FALSE, na = "")
 
 # 9. Summary 
 ```{r}
-#sink("output/model_summary.txt")
+sink("output/model_summary.txt")
 cat("LEAF AUDPC 2021  (audpcl ~ variety + (1|rep))\n"); print(leaf[["2021"]]$anova)
 cat("\nLEAF AUDPC 2022\n");                               print(leaf[["2022"]]$anova)
-cat("\nYEAR x CULTIVAR (rAUDPC %, Castle Dome excluded)\n"); print(aov_int)
-cat("\nMean rAUDPC (%) by year, averaged over cultivars:\n")
-print(emmeans(fit_int, ~ Year))
+
+cat("\nYEAR x CULTIVAR (rAUDPC, Castle Dome excluded)\n"); print(aov_int)
+
+cat("\nLEAF rAUDPC 2021\n"); print(leaf_r[["2021"]]$anova)
+cat("\nLEAF rAUDPC 2022\n"); print(leaf_r[["2022"]]$anova)
+
+# fit_int uses rAUDPC x 100, so divide by 100 to report on the 0-1 scale
+cat("\nMean rAUDPC (0-1) by year, averaged over cultivars:\n")
+yr <- as.data.frame(emmeans(fit_int, ~ Year))
+print(data.frame(Year = yr$Year, rAUDPC = round(yr$emmean / 100, 3),
+                 SE = round(yr$SE / 100, 3)))
+
 span_days <- c("2021" = 69, "2022" = diff(range(leaf_days_2022)))
-cat("\nRange of cultivar mean rAUDPC (%) per year (Table 1 means / span):\n")
+cat("\nRange of cultivar mean rAUDPC (0-1) per year:\n")
 for (y in names(leaf)) {
-  r <- range(leaf[[y]]$table$emmean) / span_days[y]
-  cat(y, ": ", round(r[1], 1), " to ", round(r[2], 1), "\n", sep = "")
+  r <- range(leaf[[y]]$table$emmean) / (span_days[y] * 100)
+  cat(y, ": ", round(r[1], 3), " to ", round(r[2], 3), "\n", sep = "")
 }
+
 cat("\nHEAD SEVERITY JULY 24 (severity ~ variety + (1|rep))\n")
 cat("plots analysed:", nrow(head_res$data), " cultivars:", nlevels(head_res$data$variety), "\n")
-cat("\nSENSITIVITY: letters (primary vs stunted-kept vs sqrt-transformed)\n")
-#sink()
+print(head_res$anova)
+cat("Range of observed cultivar means (%):",
+    paste(round(range(tapply(head_dat$severity, droplevels(head_dat$variety), mean)), 1),
+          collapse = " to "), "\n")
 
+cat("\nCORRELATION: foliar AUDPC 2022 vs head severity (cultivar means)\n")
+fh <- head_res$table %>% select(variety, head = emmean) %>%
+  inner_join(leaf[["2022"]]$table %>% select(variety, foliar = emmean), by = "variety")
+cat("n =", nrow(fh), "\n")
+print(cor.test(fh$foliar, fh$head, method = "pearson"))
+sink()
 ```
 
